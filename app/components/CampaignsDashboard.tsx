@@ -940,7 +940,7 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
     // Resolve which template & text to use
     const finalTemplateSid = isCreating ? templateSid : (activeCampaign?.templateSid || "");
     const finalTemplateText = isCreating ? templateText : (activeCampaign?.templateText || "");
-    const finalMediaUrl = isCreating ? overrideMediaUrl.trim() : (activeCampaign?.mediaUrl || "");
+    const finalMediaUrl = overrideMediaUrl.trim();
     
     // Get variables of the target template
     const regex = /\{\{\s*([a-zA-Z0-9_\-\s\/]+)\s*\}\}/g;
