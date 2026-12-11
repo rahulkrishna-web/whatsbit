@@ -913,6 +913,8 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
   // Listen to background worker status heartbeat
   const [workerActive, setWorkerActive] = useState<boolean>(false);
   const [workerLastActiveTs, setWorkerLastActiveTs] = useState<number | null>(null);
+  // Set by Clyrix when its cron runs but deliberately sends nothing (e.g. linked to a training workspace).
+  const [workerPausedReason, setWorkerPausedReason] = useState<string | null>(null);
 
   useEffect(() => {
     const workerRef = doc(db, "settings", "worker_status");
@@ -920,6 +922,7 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
       if (docSnap.exists()) {
         const data = docSnap.data();
         const lastActive = data.lastActive;
+        setWorkerPausedReason(data.paused ? (data.pausedReason || "Campaign sending is paused in Clyrix.") : null);
         if (lastActive) {
           const ts = lastActive.toDate ? lastActive.toDate().getTime() : (lastActive.seconds ? lastActive.seconds * 1000 : Date.now());
           setWorkerLastActiveTs(ts);
@@ -930,6 +933,8 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
     });
     return () => unsub();
   }, []);
+
+  const workerBadgeColor = workerActive && workerPausedReason ? "#f59e0b" : workerActive ? "#10b981" : "#ef4444";
 
   useEffect(() => {
     const checkHeartbeat = () => {
@@ -1871,20 +1876,26 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
                     borderRadius: '20px',
                     fontSize: '12px',
                     fontWeight: 600,
-                    backgroundColor: workerActive ? '#10b98115' : '#ef444415',
-                    color: workerActive ? '#10b981' : '#ef4444',
-                    border: `1px solid ${workerActive ? '#10b98130' : '#ef444430'}`
+                    backgroundColor: workerBadgeColor + '15',
+                    color: workerBadgeColor,
+                    border: `1px solid ${workerBadgeColor}30`
                   }}
-                  title={workerActive ? "Background processing service is online and active." : "Background processing service is offline. Run 'npm run campaign-worker' to start it."}
+                  title={
+                    workerActive && workerPausedReason
+                      ? workerPausedReason
+                      : workerActive
+                        ? "Clyrix is checking for campaigns to send every minute."
+                        : "Clyrix's campaign sender hasn't checked in for over 2 minutes, so campaigns won't send. Check Clyrix Platform Control > Health (WhatsBit campaigns)."
+                  }
                 >
                   <span style={{ 
                     width: '8px', 
                     height: '8px', 
                     borderRadius: '50%', 
-                    backgroundColor: workerActive ? '#10b981' : '#ef4444',
+                    backgroundColor: workerBadgeColor,
                     display: 'inline-block'
                   }} />
-                  {workerActive ? "Worker Active" : "Worker Offline"}
+                  {workerActive && workerPausedReason ? "Sending Paused" : workerActive ? "Worker Active" : "Worker Offline"}
                 </div>
 
                 {/* Simulation Mode Selector */}
