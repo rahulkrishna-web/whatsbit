@@ -37,9 +37,11 @@ export async function POST(req: NextRequest) {
           updateData.deliveredAt = timeString;
         } else if (messageStatus === "read") {
           updateData.readAt = timeString;
-        } else if (messageStatus === "failed") {
-          updateData.errorCode = data.ErrorCode;
-          updateData.errorMessage = data.ErrorMessage;
+        } else if (messageStatus === "failed" || messageStatus === "undelivered") {
+          // "undelivered" is how WhatsApp refusals (e.g. 63049 marketing limit) arrive; record the reason
+          // so the chat can explain it. Firestore rejects undefined, so only set fields Twilio sent.
+          if (data.ErrorCode) updateData.errorCode = String(data.ErrorCode);
+          if (data.ErrorMessage) updateData.errorMessage = String(data.ErrorMessage);
         }
         
         await updateDoc(msgRef, updateData);

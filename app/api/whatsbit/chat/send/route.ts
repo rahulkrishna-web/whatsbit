@@ -2,14 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import twilio from "twilio";
 import { db } from "@/lib/firebase";
 import { collection, addDoc, serverTimestamp, doc, updateDoc } from "firebase/firestore";
+import { describeTwilioError } from "@/lib/twilioHelp";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { contactId, text, useTemplate, templateSid, contentVariables, senderName, mediaUrl, mediaType } = body;
+    const { contactId: rawContactId, text, useTemplate, templateSid, contentVariables, senderName, mediaUrl, mediaType } = body;
 
+    const contactId = typeof rawContactId === "string" ? rawContactId.trim().replace(/^whatsapp:/, "") : "";
     if (!contactId) {
-      return NextResponse.json({ success: false, error: "Missing contactId" }, { status: 400 });
+      return NextResponse.json({ success: false, error: "Missing recipient phone number. Enter the full number with country code, e.g. +919876543210." }, { status: 400 });
     }
 
     const accountSid = process.env.TWILIO_ACCOUNT_SID;
@@ -74,7 +76,7 @@ export async function POST(req: NextRequest) {
     await addDoc(collection(db, "contacts", contactId, "messages"), msgData);
 
     if (sendError) {
-      return NextResponse.json({ success: false, error: sendError.message, errorCode: sendError.code, saved: true }, { status: 502 });
+      return NextResponse.json({ success: false, error: sendError.message, errorCode: sendError.code, advice: describeTwilioError(sendError.code, sendError.message), saved: true }, { status: 502 });
     }
 
     await updateDoc(doc(db, "contacts", contactId), {

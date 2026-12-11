@@ -46,6 +46,7 @@ function getCleanFileName(url: string): string {
 }
 
 import { db, storage, auth } from "../lib/firebase";
+import { explainTwilioError } from "../lib/twilioHelp";
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { signInAnonymously } from "firebase/auth";
 import { 
@@ -68,7 +69,7 @@ type Message = {
   text: string;
   isSent: boolean;
   time: string;
-  status: "sent" | "delivered" | "read" | "failed";
+  status: "sent" | "delivered" | "read" | "failed" | "undelivered";
   mediaUrl?: string;
   mediaType?: "image" | "video" | "audio" | "document";
   senderName?: string;
@@ -3387,9 +3388,11 @@ export default function ChatApp() {
                       <div className={styles.messageFooter}>
                         <span className={styles.messageTime}>{formatTimeIST(msg)}</span>
                         {msg.isSent && (
-                          <span className={styles.messageStatus} style={{ color: msg.status === "failed" ? "#ef4444" : undefined }}>
+                          <span className={styles.messageStatus} style={{ color: msg.status === "failed" || msg.status === "undelivered" ? "#ef4444" : undefined }}>
                             {msg.status === "failed" ? (
                               "⚠️ Failed"
+                            ) : msg.status === "undelivered" ? (
+                              "⚠️ Not delivered"
                             ) : msg.status === "read" ? (
                               "✓✓"
                             ) : (
@@ -3398,11 +3401,19 @@ export default function ChatApp() {
                           </span>
                         )}
                       </div>
-                      {msg.status === "failed" && msg.errorMessage && (
-                        <div style={{ color: "#ef4444", fontSize: "10px", marginTop: "6px", borderTop: "1px dashed rgba(239, 68, 68, 0.3)", paddingTop: "4px" }}>
-                          Twilio Error: {msg.errorMessage} {msg.errorCode ? `(Code ${msg.errorCode})` : ""}
-                        </div>
-                      )}
+                      {(msg.status === "failed" || msg.status === "undelivered") && (msg.errorMessage || msg.errorCode) && (() => {
+                        const help = explainTwilioError(msg.errorCode, msg.errorMessage);
+                        return (
+                          <div
+                            style={{ color: "#ef4444", fontSize: "11px", marginTop: "6px", borderTop: "1px dashed rgba(239, 68, 68, 0.3)", paddingTop: "4px", lineHeight: 1.4 }}
+                            title={msg.errorMessage ? `Twilio: ${msg.errorMessage}` : undefined}
+                          >
+                            <div style={{ fontWeight: 600 }}>{help.title}</div>
+                            <div style={{ opacity: 0.85 }}>{help.advice}</div>
+                            {msg.errorCode && <div style={{ opacity: 0.6, fontSize: "10px" }}>Code {msg.errorCode}</div>}
+                          </div>
+                        );
+                      })()}
                     </div>
                     {templateConfig?.buttons && (
                       <div style={{

@@ -21,6 +21,7 @@ import {
   deleteField
 } from "../lib/firestore-wrapper";
 import { useApi } from "../context/WorkspaceContext";
+import { describeTwilioError, explainTwilioError, getTemplateMediaInfo, mediaFileLabel } from "../../lib/twilioHelp";
 import styles from "./CampaignsDashboard.module.css";
 
 function getCleanFileName(url: string): string {
@@ -44,7 +45,7 @@ type Message = {
   text: string;
   isSent: boolean;
   time: string;
-  status: "sent" | "delivered" | "read" | "failed";
+  status: "sent" | "delivered" | "read" | "failed" | "undelivered";
   mediaUrl?: string;
   mediaType?: "image" | "video" | "audio" | "document";
   senderName?: string;
@@ -81,7 +82,7 @@ type Campaign = {
 type CampaignRecipient = {
   phone: string;
   variables: Record<string, string>;
-  status: "pending" | "sending" | "sent" | "delivered" | "read" | "failed";
+  status: "pending" | "sending" | "sent" | "delivered" | "read" | "failed" | "undelivered";
   twilioSid?: string;
   errorCode?: string;
   errorMessage?: string;
@@ -98,6 +99,17 @@ const PREDEFINED_TEMPLATES = [
     templateSid: "HX68dfb84bba8143c63d42fb9d3a3a9af6",
   }
 ];
+
+const templateMediaWarningStyle: React.CSSProperties = {
+  marginTop: 8,
+  padding: "8px 10px",
+  borderRadius: 6,
+  border: "1px solid rgba(245, 158, 11, 0.5)",
+  background: "rgba(245, 158, 11, 0.12)",
+  color: "#f59e0b",
+  fontSize: 12,
+  lineHeight: 1.45,
+};
 
 function cleanPhone(phone: string): string {
   if (!phone) return "";
@@ -428,6 +440,18 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
     if (isCustomTemplate) return customTemplateSid;
     return selectedTemplateId;
   }, [isCustomTemplate, customTemplateSid, selectedTemplateId]);
+
+  // Where the template's header image/file comes from. "fixed" means it is baked into the approved
+  // Twilio template, so a file uploaded here is NOT what recipients see.
+  const formTemplateMedia = useMemo(
+    () => getTemplateMediaInfo(twilioTemplates.find(t => t.sid === templateSid)),
+    [twilioTemplates, templateSid]
+  );
+  // Same, for the template a test message will use (form while creating, saved campaign otherwise).
+  const testTemplateMedia = useMemo(
+    () => getTemplateMediaInfo(twilioTemplates.find(t => t.sid === (isCreating ? templateSid : activeCampaign?.templateSid))),
+    [twilioTemplates, isCreating, templateSid, activeCampaign]
+  );
 
   const templateVariables = useMemo(() => {
     const regex = /\{\{\s*([a-zA-Z0-9_\-\s\/]+)\s*\}\}/g;
@@ -926,17 +950,20 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
   // Handle Send Test Message
   const handleOpenTestModal = () => {
     setTestLog("");
-    setTestNumber("");
+    let saved = "";
+    try { saved = localStorage.getItem("whatsbit_last_test_number") || ""; } catch {}
+    setTestNumber(saved);
     setShowTestModal(true);
   };
 
   const handleSendTestMessage = async () => {
-    if (!testNumber.trim()) {
-      alert("Please enter a test number.");
+    const testContactId = cleanPhone(testNumber);
+    if (!testContactId) {
+      setTestLog("Invalid test phone number. Enter the full number with country code, e.g. +919876543210 (at least 5 digits, no letters).");
       return;
     }
     setIsSendingTest(true);
-    
+
     // Resolve which template & text to use
     const finalTemplateSid = isCreating ? templateSid : (activeCampaign?.templateSid || "");
     const finalTemplateText = isCreating ? templateText : (activeCampaign?.templateText || "");
@@ -994,7 +1021,7 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contactId: cleanPhone(testNumber),
+          contactId: testContactId,
           text: finalTemplateText,
           useTemplate: true,
           templateSid: finalTemplateSid,
@@ -1005,9 +1032,12 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
       });
       const result = await res.json();
       if (result.success) {
-        setTestLog(prev => `${prev}\n\nSuccess! Message sent.\nTwilio Message SID: ${result.sid}`);
+        const mediaNote = testTemplateMedia.kind === "fixed"
+          ? `\n\nNote: this template always shows its own image (${mediaFileLabel(testTemplateMedia.url)}). The file attached in the form is not what the recipient sees.`
+          : "";
+        setTestLog(prev => `${prev}\n\nAccepted by Twilio.\nTwilio Message SID: ${result.messageSid || result.sid || "(not returned)"}\n\nWhatsApp can still refuse delivery afterwards (for example Meta's marketing-message limit, code 63049). If it doesn't arrive, check the message status in the chat.${mediaNote}`);
       } else {
-        setTestLog(prev => `${prev}\n\nFailed to send test message:\nError: ${result.error}`);
+        setTestLog(prev => `${prev}\n\nNot sent.\n${describeTwilioError(result.errorCode, result.error)}${result.error ? `\n\nTwilio said: ${result.error}` : ""}`);
       }
     } catch (e: any) {
       setTestLog(prev => `${prev}\n\nRequest Error: ${e.message}`);
@@ -1365,9 +1395,24 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
                     </div>
                   )}
 
-                  <div className={styles.variablesHelper}>
-                    Upload a PDF, image, or document. This overrides the template&apos;s default media. Recipients will see a clean file name instead of a raw URL.
-                  </div>
+                  {formTemplateMedia.kind === "fixed" ? (
+                    <div style={templateMediaWarningStyle}>
+                      <strong>This template always sends its own image: {mediaFileLabel(formTemplateMedia.url)}</strong>
+                      <div style={{ marginTop: 4 }}>
+                        The image is fixed inside the approved Twilio template, so WhatsApp will show that image, not a file uploaded here.
+                        To send a different image, create a new template in Twilio with the new image, or use a template whose image link
+                        ends in a {"{{variable}}"} so it can change per campaign.
+                      </div>
+                    </div>
+                  ) : formTemplateMedia.kind === "variable" ? (
+                    <div className={styles.variablesHelper}>
+                      This template&apos;s image comes from {formTemplateMedia.variables.map(v => `{{${v}}}`).join(", ")}. Set the file through that variable; a file attached here is not used by the template.
+                    </div>
+                  ) : (
+                    <div className={styles.variablesHelper}>
+                      Upload a PDF, image, or document. Recipients will see a clean file name instead of a raw URL.
+                    </div>
+                  )}
                 </div>
 
                 {isCustomTemplate && (
@@ -2090,9 +2135,14 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
                             </td>
                             <td>{rec.sentAt || "—"}</td>
                             <td>
-                              {rec.status === "failed" ? (
-                                <span style={{ color: '#ef4444', fontSize: '12px' }}>
-                                  Failed {rec.errorCode ? `(${rec.errorCode})` : ""}: {rec.errorMessage || "Unknown error"}
+                              {rec.status === "failed" || rec.status === "undelivered" ? (
+                                <span style={{ color: '#ef4444', fontSize: '12px' }} title={rec.errorMessage ? `Twilio: ${rec.errorMessage}` : undefined}>
+                                  {(() => {
+                                    const help = explainTwilioError(rec.errorCode, rec.errorMessage);
+                                    return <>
+                                      <strong>{help.title}</strong> {help.advice}{rec.errorCode ? ` (code ${rec.errorCode})` : ""}
+                                    </>;
+                                  })()}
                                 </span>
                               ) : rec.status === "read" ? (
                                 <span style={{ color: '#a78bfa', fontSize: '12px' }}>
@@ -2152,6 +2202,13 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
                   value={testNumber}
                   onChange={(e) => setTestNumber(e.target.value)}
                 />
+                <div className={styles.variablesHelper} style={{ color: testNumber.trim() && !cleanPhone(testNumber) ? "#ef4444" : undefined }}>
+                  {!testNumber.trim()
+                    ? "Enter the number with country code, e.g. +919876543210"
+                    : cleanPhone(testNumber)
+                      ? `Will send to ${cleanPhone(testNumber)}`
+                      : "Not a valid phone number. Use digits only, with country code."}
+                </div>
               </div>
               <div className={styles.inputGroup}>
                 <label>Test Recipient Name (Optional)</label>
@@ -2163,6 +2220,11 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
                 />
                 <div className={styles.variablesHelper}>Overrides any 'name' variables instead of picking from CSV.</div>
               </div>
+              {testTemplateMedia.kind === "fixed" && (
+                <div style={{ ...templateMediaWarningStyle, marginTop: 0, marginBottom: 12 }}>
+                  This template always shows its own image (<strong>{mediaFileLabel(testTemplateMedia.url)}</strong>). An uploaded file won&apos;t replace it; use a new Twilio template for a new image.
+                </div>
+              )}
 
               {testLog && (
                 <div className={styles.inputGroup}>
@@ -2177,7 +2239,7 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
               <button 
                 className={styles.btnPrimary} 
                 onClick={handleSendTestMessage}
-                disabled={isSendingTest}
+                disabled={isSendingTest || !cleanPhone(testNumber)}
               >
                 {isSendingTest ? "Sending..." : "Send Test Message"}
               </button>
