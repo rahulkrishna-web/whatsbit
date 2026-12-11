@@ -1032,6 +1032,7 @@ export default function CampaignsDashboard({ currentUser }: { currentUser?: any 
       });
       const result = await res.json();
       if (result.success) {
+        try { localStorage.setItem("whatsbit_last_test_number", testNumber.trim()); } catch {}
         const mediaNote = testTemplateMedia.kind === "fixed"
           ? `\n\nNote: this template always shows its own image (${mediaFileLabel(testTemplateMedia.url)}). The file attached in the form is not what the recipient sees.`
           : "";
