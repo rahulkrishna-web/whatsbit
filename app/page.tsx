@@ -71,7 +71,7 @@ type Message = {
   time: string;
   status: "sent" | "delivered" | "read" | "failed" | "undelivered";
   mediaUrl?: string;
-  mediaType?: "image" | "video" | "audio" | "document";
+  mediaType?: "image" | "video" | "audio" | "document" | (string & {}); // full MIME type for inbound media
   senderName?: string;
   errorCode?: string;
   errorMessage?: string;
@@ -1573,6 +1573,22 @@ export default function ChatApp() {
       return `/api/chat/media-proxy?url=${encodeURIComponent(url)}`;
     }
     return url;
+  };
+
+  // mediaType is "image"/"video"/... for messages we send, but a full MIME type ("image/jpeg",
+  // "application/pdf") for media contacts send us via the Twilio webhook.
+  const getMediaKind = (url: string, mediaType?: string): "image" | "video" | "audio" | "document" => {
+    const type = (mediaType || "").toLowerCase();
+    if (type) {
+      if (type === "image" || type.startsWith("image/")) return "image";
+      if (type === "video" || type.startsWith("video/")) return "video";
+      if (type === "audio" || type.startsWith("audio/")) return "audio";
+      return "document";
+    }
+    if (url.match(/\.(jpeg|jpg|gif|png|webp)/i) || url.includes("api.twilio.com")) return "image";
+    if (url.match(/\.(mp4|webm|ogg)/i)) return "video";
+    if (url.match(/\.(mp3|wav|ogg|m4a|aac|amr)/i)) return "audio";
+    return "document";
   };
 
   const openLightbox = (url: string) => {
@@ -3245,6 +3261,8 @@ export default function ChatApp() {
                   );
                 }
                 const mediaUrl = msg.mediaUrl || "";
+                const mediaKind = getMediaKind(mediaUrl, msg.mediaType);
+                const isPdfMedia = !!mediaUrl.toLowerCase().match(/\.pdf(\?|$)/i) || msg.mediaType === "application/pdf";
                 const templateConfig = msg.templateSid 
                   ? templates.find(t => t.templateSid === msg.templateSid)
                   : null;
@@ -3253,20 +3271,20 @@ export default function ChatApp() {
                     <div className={styles.messageBubble}>
                       {msg.mediaUrl && (
                         <div style={{ marginBottom: '8px' }}>
-                          {msg.mediaType === "image" || (!msg.mediaType && (mediaUrl.match(/\.(jpeg|jpg|gif|png|webp)/i) || mediaUrl.includes("api.twilio.com"))) ? (
+                          {mediaKind === "image" ? (
                             <img 
                               src={getMediaUrl(mediaUrl)} 
                               alt="Attachment" 
                               style={{ maxWidth: "100%", maxHeight: "240px", borderRadius: "8px", display: "block", objectFit: "cover", cursor: "pointer" }} 
                               onClick={() => openLightbox(getMediaUrl(mediaUrl))}
                             />
-                          ) : msg.mediaType === "video" || (!msg.mediaType && mediaUrl.match(/\.(mp4|webm|ogg)/i)) ? (
+                          ) : mediaKind === "video" ? (
                             <video 
                               src={getMediaUrl(mediaUrl)} 
                               controls 
                               style={{ maxWidth: "100%", maxHeight: "240px", borderRadius: "8px", display: "block" }} 
                             />
-                          ) : msg.mediaType === "audio" || (!msg.mediaType && mediaUrl.match(/\.(mp3|wav|ogg|m4a|aac|amr)/i)) ? (
+                          ) : mediaKind === "audio" ? (
                             <audio 
                               src={getMediaUrl(mediaUrl)} 
                               controls 
@@ -3275,7 +3293,7 @@ export default function ChatApp() {
                           ) : (
                             <div 
                               onClick={() => {
-                                const isPdf = mediaUrl.toLowerCase().match(/\.pdf(\?|$)/i);
+                                const isPdf = isPdfMedia;
                                 if (isPdf) {
                                   setActiveDocumentUrl(getMediaUrl(mediaUrl));
                                   setActiveDocumentName(getCleanFileName(mediaUrl));
@@ -3310,9 +3328,9 @@ export default function ChatApp() {
                               <div style={{
                                 width: '40px',
                                 height: '48px',
-                                background: mediaUrl.toLowerCase().match(/\.pdf(\?|$)/i) ? '#fee2e2' : '#e0f2fe',
+                                background: isPdfMedia ? '#fee2e2' : '#e0f2fe',
                                 borderRadius: '6px',
-                                border: `1px solid ${mediaUrl.toLowerCase().match(/\.pdf(\?|$)/i) ? '#fca5a5' : '#bae6fd'}`,
+                                border: `1px solid ${isPdfMedia ? '#fca5a5' : '#bae6fd'}`,
                                 display: 'flex',
                                 flexDirection: 'column',
                                 alignItems: 'center',
@@ -3320,14 +3338,14 @@ export default function ChatApp() {
                                 position: 'relative',
                                 flexShrink: 0
                               }}>
-                                <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={mediaUrl.toLowerCase().match(/\.pdf(\?|$)/i) ? '#ef4444' : '#0284c7'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={isPdfMedia ? '#ef4444' : '#0284c7'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                                   <polyline points="14 2 14 8 20 8" />
                                 </svg>
                                 <span style={{
                                   position: 'absolute',
                                   bottom: '3px',
-                                  background: mediaUrl.toLowerCase().match(/\.pdf(\?|$)/i) ? '#ef4444' : '#0284c7',
+                                  background: isPdfMedia ? '#ef4444' : '#0284c7',
                                   color: '#fff',
                                   fontSize: '8px',
                                   fontWeight: 'bold',
@@ -3336,7 +3354,7 @@ export default function ChatApp() {
                                   textTransform: 'uppercase',
                                   lineHeight: 1
                                 }}>
-                                  {mediaUrl.toLowerCase().match(/\.pdf(\?|$)/i) ? 'PDF' : 'DOC'}
+                                  {isPdfMedia ? 'PDF' : 'DOC'}
                                 </span>
                               </div>
 
@@ -3352,7 +3370,7 @@ export default function ChatApp() {
                                   {getCleanFileName(mediaUrl)}
                                 </span>
                                 <span style={{ fontSize: '11px', color: '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                  {mediaUrl.toLowerCase().match(/\.pdf(\?|$)/i) ? 'Click to view inline' : 'Click to download'}
+                                  {isPdfMedia ? 'Click to view inline' : 'Click to download'}
                                 </span>
                               </div>
                               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>

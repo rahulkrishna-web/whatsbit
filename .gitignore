@@ -43,3 +43,5 @@ memory.md
 
 /scratch
 /scratch/*
+# local uploads (NEXT_PUBLIC_USE_LOCAL_UPLOAD)
+/public/uploads/
